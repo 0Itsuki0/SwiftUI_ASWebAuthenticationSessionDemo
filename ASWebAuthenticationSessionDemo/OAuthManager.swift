@@ -8,58 +8,13 @@
 import AuthenticationServices
 import SwiftUI
 
-enum OAuthConfig {
-    static let baseAuthURL = "https://oauth-mock.mock.beeceptor.com"
-    static let authURL = "\(baseAuthURL)/oauth/authorize"
-    static let tokenURL = "\(baseAuthURL)/oauth/token/github"
-    static let getUserInfo = "\(baseAuthURL)/userinfo/github"
-    
-    static let clientId = "Ov23liAbcDefGhiJkLmN"
-    static let clientSecret = "a1b2c3d4e5f67890abcdef1234567890abcdef12345678"
-    static let customScheme = "itsukiauth"
-    static let callbackURL = "\(customScheme)://oauth-callback"
-
-}
-
-//enum UserAccount {
-//    static let username = "agreeable-hummingbird@example.com"
-//    static let password = "Victorious-Meerkat-51"
-//}
-
-enum AuthError: Error {
-    case invalidURL
-    case sessionFailToStart
-    case invalidCallback
-    case badResponse
-    case noUserLoggedIn
-}
-
-// Sample Response:
-//{
-//  "access_token": "ey...",
-//  "token_type": "Bearer",
-//  "scope": "read write",
-//  "issued_at": "2026-02-02T08:21:29Z"
-//}
-struct AccessTokenResponse: Codable {
-    let accessToken: String
-    let tokenType: String
-    let scope: String
-    let issuedAt: String
-}
-
-struct GetUserResponse: Codable {
-    let id: Int
-    let login: String
-    let avatarUrl: String
-}
 
 @Observable
 class OAuthManager: NSObject {
     private(set) var isLoading: Bool = false
-    
+
     private(set) var user: GetUserResponse?
-    
+
     private var token: AccessTokenResponse? {
         didSet {
             if let token {
@@ -67,7 +22,7 @@ class OAuthManager: NSObject {
             }
         }
     }
-    
+
     private(set) var error: Error? {
         didSet {
             if let error {
@@ -76,7 +31,7 @@ class OAuthManager: NSObject {
         }
     }
 
-    func startAuthSession() {
+    func startAuthSession(prefersEphemeralWebBrowserSession: Bool = false) {
         self.error = nil
         guard var authURLComponent = URLComponents(string: OAuthConfig.authURL)
         else {
@@ -95,12 +50,11 @@ class OAuthManager: NSObject {
             return
         }
 
-        // Initialize the session.
+        // Create the session.
         let session = ASWebAuthenticationSession(
             url: authURL,
             callback: .customScheme(OAuthConfig.customScheme)
         ) { callbackURL, error in
-            print("callback received")
             if let error {
                 self.error = error
                 return
@@ -111,7 +65,7 @@ class OAuthManager: NSObject {
             }
 
             // Example Callback: itsukiauth://oauth-callback?code=mock-code-123&state=
-            print(callbackURL)
+            print("callback received", callbackURL)
             guard
                 let code = URLComponents(
                     string: callbackURL.absoluteString
@@ -134,14 +88,20 @@ class OAuthManager: NSObject {
             }
         }
 
+        // tells the session where to present the contents
         session.presentationContextProvider = self
+        // Request for Ephemeral Browsing to avoid using any existing browsing data, like cookies, during the authentication process
+        // An ephemeral session may improve security but prevents reusing the result of a previously successful authentication, potentially forcing the user to reenter credentials. As a result, it's typically best to let the user choose whether to request ephemeral browsing.
+        session.prefersEphemeralWebBrowserSession =
+            prefersEphemeralWebBrowserSession
+
         let result = session.start()
         if !result {
             self.error = AuthError.sessionFailToStart
         }
 
     }
-    
+
     func signOut() {
         self.user = nil
         self.token = nil
@@ -197,13 +157,16 @@ class OAuthManager: NSObject {
             }
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let tokenResponse = try decoder.decode(AccessTokenResponse.self, from: data)
+            let tokenResponse = try decoder.decode(
+                AccessTokenResponse.self,
+                from: data
+            )
             self.token = tokenResponse
         } catch (let error) {
             self.error = error
         }
     }
-    
+
     // some private API that requires access token:
     // GitHub OAuth: https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#3-use-the-access-token-to-access-the-api
     func getUserInfo() async {
@@ -213,7 +176,7 @@ class OAuthManager: NSObject {
             return
         }
 
-        guard let token, token.tokenType.lowercased() == "bearer"  else {
+        guard let token, token.tokenType.lowercased() == "bearer" else {
             self.error = AuthError.noUserLoggedIn
             return
         }
@@ -250,7 +213,6 @@ class OAuthManager: NSObject {
         } catch (let error) {
             self.error = error
         }
-
     }
 }
 
@@ -264,65 +226,4 @@ extension OAuthManager: ASWebAuthenticationPresentationContextProviding {
         let windowScene = scene as! UIWindowScene
         return .init(windowScene: windowScene)
     }
-}
-
-
-struct ContentView: View {
-    @Environment(OAuthManager.self) private var oAuthManager
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 32) {
-                if let error = self.oAuthManager.error {
-                    Text(error.localizedDescription)
-                        .foregroundStyle(.red)
-                }
-                
-                if let user = oAuthManager.user {
-                    VStack(spacing: 16, content: {
-                        Text(user.login)
-                            .font(.headline)
-                       
-                        AsyncImage(url: URL(string: user.avatarUrl))
-                    })
-                    
-                    Button(
-                        action: {
-                            oAuthManager.signOut()
-                        },
-                        label: {
-                            Text("I am Out!")
-                                .padding(.horizontal, 4)
-                        }
-                    )
-
-                } else if self.oAuthManager.isLoading {
-                    ProgressView(label: {
-                        Text("Loading...")
-                    })
-                    .controlSize(.extraLarge)
-                } else {
-                    Button(
-                        action: {
-                            oAuthManager.startAuthSession()
-                        },
-                        label: {
-                            Text("Auth Me!")
-                                .padding(.horizontal, 4)
-
-                        }
-                    )
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.yellow.opacity(0.1))
-            .navigationTitle("Web Authentication")
-        }
-    }
-}
-
-#Preview {
-    ContentView()
-        .environment(OAuthManager())
 }
